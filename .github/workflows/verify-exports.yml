@@ -1,0 +1,40 @@
+name: Vérification des exports pédagogiques
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'js/editor/**'
+      - 'js/interface.js'
+      - 'designer.php'
+      - 'css/**'
+      - 'tests/**'
+      - '.github/workflows/verify-exports.yml'
+  pull_request:
+    paths:
+      - 'js/editor/**'
+      - 'js/interface.js'
+      - 'designer.php'
+      - 'css/**'
+      - 'tests/**'
+      - '.github/workflows/verify-exports.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Vérifier la syntaxe JavaScript
+        run: |
+          node --check js/editor/exports.js
+          node --check js/interface.js
+      - name: Vérifier la syntaxe PHP
+        run: php -l designer.php
+      - name: Exécuter les tests des modules et des exports
+        run: node --test tests/editor-modules.test.cjs tests/rich-web-exports.test.cjs
