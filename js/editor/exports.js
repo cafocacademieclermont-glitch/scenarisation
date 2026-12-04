@@ -292,7 +292,8 @@ function exportTimeline(sessionIds = null) {
   return getExportSessionEntries(sessionIds).map(({ session, sessionIndex }) => {
     const start = elapsed;
     const steps = session.activities.map((activity, activityIndex) => {
-      const duration = Math.max(0, Number(activity.duration) || 0);
+      const rawDuration = Number(activity.duration);
+      const duration = Number.isFinite(rawDuration) ? Math.max(0, rawDuration) : 0;
       const step = { activity, activityIndex, color: exportActivityColor(activity.type),
         start: elapsed, end: elapsed + duration, duration };
       elapsed += duration;
@@ -1398,10 +1399,50 @@ function buildExcelExportDocument(scope = "full", sessionIds = null) {
   </cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
 
+  // Keep the original data sheet first for existing importers.
+  const extraSheets = [];
+  if (normalizedScope === "full") {
+    const parts = exportTimeline(sessionIds);
+    const makeSheet = (name, widths, data, colorColumn = -1) => {
+      const rowXml = data.map((row, i) => `<row r="${i+1}">${row.map((value, j) => {
+        const color = j === colorColumn && value && typeof value === "object" ? value.color : null;
+        const cell = color ? value.label : value;
+        const style = i === 0 ? 1 : color ? styleForColor(color) : 2;
+        const ref = excelColumnName(j+1) + (i+1);
+        return typeof cell === "number" && Number.isFinite(cell)
+          ? `<c r="${ref}" s="${style}"><v>${cell}</v></c>`
+          : `<c r="${ref}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(cell)}</t></is></c>`;
+      }).join("")}</row>`).join("");
+      const cols = widths.map((width, i) => `<col min="${i+1}" max="${i+1}" width="${width}" customWidth="1"/>`).join("");
+      extraSheets.push({ name, content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${cols}</cols><sheetData>${rowXml}</sheetData><autoFilter ref="A1:${excelColumnName(widths.length)}${data.length}"/></worksheet>` });
+    };
+    makeSheet("Chronologie", [12, 30, 12, 32, 16, 16, 16, 45, 50], [
+      ["Séance", "Titre", "Activité", "Type", "Début (min)", "Fin (min)", "Durée (min)", "Description", "Consignes"],
+      ...parts.flatMap(({session, sessionIndex, steps}) => steps.map(step => [
+        sessionIndex+1, session.title, `${sessionIndex+1}.${step.activityIndex+1}`,
+        {label: labelForType(step.activity.type), color: step.color}, step.start, step.end, step.duration,
+        step.activity.description || "", step.activity.instructions || ""
+      ]))
+    ], 3);
+    makeSheet("Séances", [12, 32, 16, 50, 50, 50], [
+      ["Séance", "Titre", "Durée (min)", "Objectifs", "Choix pédagogiques", "Notes"],
+      ...parts.map(({session, sessionIndex, duration}) => [sessionIndex+1, session.title, duration, session.objectives, session.intentions, session.notes])
+    ]);
+    const total = timeline.reduce((sum, step) => sum + (step?.duration || 0), 0);
+    makeSheet("Analyse", [34, 20, 20], [
+      ["Type d’apprentissage", "Durée (min)", "Part (%)"],
+      ...palette.map(item => {
+        const duration = timeline.reduce((sum, step) => sum + (step?.color === item.color ? step.duration : 0), 0);
+        return [{label: item.label, color: item.color}, duration, total ? Math.round(duration / total * 10000) / 100 : 0];
+      }),
+      ["Total", total, total ? 100 : 0]
+    ], 0);
+  }
   const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>
     <sheet name="${normalizedScope === "students" ? "Consignes élèves" : "Scénario"}" sheetId="1" r:id="rId1"/>
+    ${extraSheets.map((sheet, i) => `<sheet name="${escapeXml(sheet.name)}" sheetId="${i+2}" r:id="rId${i+3}"/>`).join("")}
   </sheets>
 </workbook>`;
 
@@ -1415,6 +1456,7 @@ function buildExcelExportDocument(scope = "full", sessionIds = null) {
   <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
   <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  ${extraSheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i+2}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}
 </Types>`
     },
     {
@@ -1430,11 +1472,13 @@ function buildExcelExportDocument(scope = "full", sessionIds = null) {
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
   <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  ${extraSheets.map((_, i) => `<Relationship Id="rId${i+3}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i+2}.xml"/>`).join("")}
 </Relationships>`
     },
     { name: "xl/workbook.xml", content: workbookXml },
     { name: "xl/styles.xml", content: stylesXml },
-    { name: "xl/worksheets/sheet1.xml", content: sheetXml }
+    { name: "xl/worksheets/sheet1.xml", content: sheetXml },
+    ...extraSheets.map((sheet, i) => ({name: `xl/worksheets/sheet${i+2}.xml`, content: sheet.content}))
   ]);
 }
 
