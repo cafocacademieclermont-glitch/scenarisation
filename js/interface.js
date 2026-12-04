@@ -2591,8 +2591,10 @@ function updateExportPreview(format = exportFormatSelect?.value || "json", scope
   clearExportPreviewUrl();
   exportPreviewObjectUrl = URL.createObjectURL(new Blob([content], { type }));
   if (exportPreviewCopy) {
-    exportPreviewCopy.textContent = isCopyable ? t("exportPreviewCopy") : t("exportDownloadOnly");
+    exportPreviewCopy.textContent = format === "pdf" ? (currentLang() === "en" ? "Choose Save as PDF in the print dialog." : "Choisissez Enregistrer au format PDF dans la fenêtre d’impression.") : isCopyable ? t("exportPreviewCopy") : t("exportDownloadOnly");
   }
+  const confirm = document.getElementById("export-modal-confirm-btn");
+  if (confirm) confirm.textContent = format === "pdf" ? (currentLang() === "en" ? "Print / PDF" : "Imprimer / PDF") : t("download");
   if (exportResultText) {
     exportResultText.value = isCopyable ? text : "";
   }
@@ -4470,6 +4472,9 @@ function getExportPayload(format = "json", scope = exportScope, sessionIds = exp
       filename: `${filenamePrefix}-scenarisation-fr.md`
     };
   }
+  if (chosen === "pdf") {
+    return { content: buildHtmlExportDocument(normalizedScope, sessionIds), type: "text/html;charset=utf-8", filename: `${filenamePrefix}-scenarisation-fr.pdf` };
+  }
   if (chosen === "html") {
     return {
       content: buildHtmlExportDocument(normalizedScope, sessionIds),
@@ -4537,6 +4542,22 @@ function getExportFilename(format = "json", scope = exportScope) {
 window.learningDesignerGetExportPayload = getExportPayload;
 
 async function exportDesign(format = "json", scope = exportScope) {
+  if (format === "pdf") {
+    const popup = window.open("", "_blank");
+    if (!popup) {
+      showNotice(currentLang() === "en" ? "Allow pop-ups to print the scenario." : "Autorisez les fenêtres contextuelles pour imprimer le scénario.", "warning");
+      return;
+    }
+    popup.opener = null;
+    popup.document.open();
+    popup.document.write(buildHtmlExportDocument(scope, exportSessionIds));
+    popup.document.close();
+    popup.document.title = getExportFilename(format, scope).replace(/\\.pdf$/i, "");
+    if (popup.document.fonts?.ready) await popup.document.fonts.ready;
+    popup.focus();
+    popup.print();
+    return;
+  }
   const { content, type, filename } = updateExportPreview(format, scope);
   try {
     await downloadBlob(content, type, filename);

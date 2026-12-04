@@ -279,6 +279,34 @@ function getExportSessionEntries(sessionIds = null) {
     .filter(({ session }) => selectedIds === null || selectedIds.has(exportSessionKey(session)));
 }
 
+// Shared visual and chronological metadata. Keep original session numbering.
+function exportActivityColor(type) {
+  const palette = window.LearningDesignerModules.config.LEARNING_TYPES;
+  const color = palette.find(item => item.id === type)?.color
+    || palette.find(item => item.id === "undefined")?.color || "#d1d5db";
+  return /^#[0-9a-f]{6}$/i.test(color) ? color : "#d1d5db";
+}
+
+function exportTimeline(sessionIds = null) {
+  let elapsed = 0;
+  return getExportSessionEntries(sessionIds).map(({ session, sessionIndex }) => {
+    const start = elapsed;
+    const steps = session.activities.map((activity, activityIndex) => {
+      const rawDuration = Number(activity.duration);
+      const duration = Number.isFinite(rawDuration) ? Math.max(0, rawDuration) : 0;
+      const step = { activity, activityIndex, color: exportActivityColor(activity.type),
+        start: elapsed, end: elapsed + duration, duration };
+      elapsed += duration;
+      return step;
+    });
+    return { session, sessionIndex, steps, duration: elapsed - start };
+  });
+}
+
+function exportInterval(step) {
+  return `${step.start}–${step.end} min`;
+}
+
 function totalExportDesignedMinutes(sessionIds = null) {
   return getExportSessionEntries(sessionIds).reduce(
     (sessionAcc, { session }) => sessionAcc + totalSessionMinutes(session),
@@ -460,13 +488,14 @@ function buildStudentHtmlExportDocument(sessionIds = null) {
 function buildHtmlExportDocument(scope = "full", sessionIds = null) {
   if (normalizeExportScope(scope) === "students") return buildStudentHtmlExportDocument(sessionIds);
   const designed = splitMinutesToPedagogicalTime(totalExportDesignedMinutes(sessionIds), getDayHours());
-  const sections = getExportSessionEntries(sessionIds)
-    .map(({ session, sessionIndex }) => {
-      const activities = session.activities
+  const sections = exportTimeline(sessionIds)
+    .map(({ session, sessionIndex, steps, duration }) => {
+      const activities = steps
         .map(
-          (activity, activityIndex) => `
+          ({ activity, activityIndex, color, start, end }) => `
           <li>
-            <h4>${sessionIndex + 1}.${activityIndex + 1} ${escapeHtml(labelForType(activity.type))}</h4>
+            <h4 class="activity-header" style="background-color:${color}">${sessionIndex + 1}.${activityIndex + 1} ${escapeHtml(labelForType(activity.type))}</h4>
+            <p><strong>Chronologie&nbsp;:</strong> ${start}–${end} min</p>
             <p><strong>Durée:</strong> ${escapeHtml(activity.duration)} min</p>
             <p><strong>Groupe:</strong> ${escapeHtml(labelForGroupMode(activity.groupMode))}</p>
             <p><strong>Enseignement:</strong> ${escapeHtml(labelForTeachingMode(activity.teachingMode))}</p>
@@ -476,6 +505,7 @@ function buildHtmlExportDocument(scope = "full", sessionIds = null) {
             <p><strong>AIAS:</strong> ${escapeHtml(aiasSummary(activity.aias))}</p>
             <p><strong>Description:</strong> ${htmlContent(activity.description || "")}</p>
             <p><strong>Consignes pour les élèves:</strong> ${htmlContent(activity.instructions || "")}</p>
+            ${activity.notes ? `<p><strong>Notes de l’activité&nbsp;:</strong> ${htmlContent(activity.notes)}</p>` : ""}
             ${activity.tools && activity.tools.length ? `<p><strong>Compétences:</strong> ${escapeHtml(activity.tools.map(id => { const t = SELECTABLE_TOOLS_DATA.find(x => x.id === id); return t ? formatCompetencyLabel(t, "fr") : id; }).join(", "))}</p>` : ""}
           </li>
         `
@@ -483,7 +513,9 @@ function buildHtmlExportDocument(scope = "full", sessionIds = null) {
         .join("");
       return `
       <section>
-        <h2>${sessionIndex + 1}. ${escapeHtml(session.title)}</h2>
+        <h2>${sessionIndex + 1}. ${escapeHtml(session.title || defaultSessionTitle(sessionIndex + 1))}</h2>
+        <p><strong>Durée de la séance&nbsp;:</strong> ${duration} min</p>
+        <div class="timeline" aria-label="Chronologie de la séance">${steps.filter(step => step.duration > 0).map(step => `<span style="background-color:${step.color};flex:${step.duration}" title="${escapeHtml(labelForType(step.activity.type))} — ${step.duration} min"></span>`).join("")}</div>
         ${session.objectives ? `<p><strong>Objectifs:</strong><br />${htmlContent(session.objectives)}</p>` : ""}
         ${session.intentions ? `<p><strong>Choix pédagogiques:</strong><br />${htmlContent(session.intentions)}</p>` : ""}
         ${session.notes ? `<p><strong>Notes:</strong> ${htmlContent(session.notes)}</p>` : ""}
@@ -561,7 +593,16 @@ function buildHtmlExportDocument(scope = "full", sessionIds = null) {
     section { margin-bottom: 24px; }
     p { margin: 3px 0; }
     ol { padding-left: 20px; }
-    li { margin-bottom: 10px; }
+    li { margin-bottom: 18px; }
+    .activity-header { padding: 8px; color: #202020; }
+    .timeline { display: flex; height: 14px; gap: 1px; margin: 10px 0; }
+    @media print {
+      * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+      body { margin: 0; }
+      h2, h4, .timeline { break-after: avoid; }
+      p { orphans: 3; widows: 3; overflow-wrap: anywhere; }
+      @page { size: A4; margin: 15mm; }
+    }
   </style>
 </head>
 <body>
@@ -1001,9 +1042,9 @@ function buildFullWordBody(sessionIds = null) {
   }
   body.push(wordParagraph("Séances", "Heading1"));
 
-  getExportSessionEntries(sessionIds).forEach(({ session, sessionIndex }) => {
+  exportTimeline(sessionIds).forEach(({ session, sessionIndex, steps, duration }) => {
     body.push(wordParagraph(`${sessionIndex + 1}. ${session.title || defaultSessionTitle(sessionIndex + 1)}`, "Heading2"));
-    const sessionRows = [];
+    const sessionRows = [["Durée de la séance", `${duration} min`]];
     if (session.objectives) sessionRows.push(["Objectifs", session.objectives]);
     if (session.intentions) sessionRows.push(["Choix pédagogiques", session.intentions]);
     if (session.notes) sessionRows.push(["Notes", session.notes]);
@@ -1011,18 +1052,21 @@ function buildFullWordBody(sessionIds = null) {
       body.push(wordFieldTable(sessionRows));
       body.push(wordSpacer(80));
     }
-    session.activities.forEach((activity, activityIndex) => {
+    steps.forEach((step) => {
+      const { activity, activityIndex, color } = step;
       let toolLabels = "";
       if (activity.tools && activity.tools.length) {
         toolLabels = activity.tools
-          .map((id) => SELECTABLE_TOOLS_DATA.find((tool) => tool.id === id))
-          .filter(Boolean)
-          .map((tool) => formatCompetencyLabel(tool, "fr"))
+          .map((id) => {
+            const tool = SELECTABLE_TOOLS_DATA.find((candidate) => candidate.id === id);
+            return tool ? formatCompetencyLabel(tool, "fr") : id;
+          })
           .join(", ");
       }
-      body.push(wordParagraph(`${sessionIndex + 1}.${activityIndex + 1} ${labelForType(activity.type)}`, "Heading3"));
+      body.push(wordParagraph(`${sessionIndex + 1}.${activityIndex + 1} ${labelForType(activity.type)}`, "Heading3", { shading: color.slice(1).toUpperCase() }));
       body.push(wordFieldTable([
         ["Durée", `${activity.duration} min`],
+        ["Chronologie", exportInterval(step)],
         ["Groupe", labelForGroupMode(activity.groupMode)],
         ["Enseignement", labelForTeachingMode(activity.teachingMode)],
         ["Rythme", labelForSyncMode(activity.syncMode)],
@@ -1031,6 +1075,7 @@ function buildFullWordBody(sessionIds = null) {
         ["AIAS", aiasSummary(activity.aias)],
         ["Description", activity.description || "-"],
         ["Consignes pour les élèves", activity.instructions || "-"],
+        ["Notes de l’activité", activity.notes || "-"],
         ["Compétences", toolLabels || "-"]
       ]));
       body.push(wordSpacer(activityIndex === session.activities.length - 1 ? 150 : 70));
@@ -1304,6 +1349,10 @@ function buildExcelExportDocument(scope = "full", sessionIds = null) {
   const normalizedScope = normalizeExportScope(scope);
   const columns = normalizedScope === "students" ? STUDENT_SPREADSHEET_COLUMNS : SPREADSHEET_COLUMNS;
   const rows = buildSpreadsheetRows(normalizedScope, sessionIds);
+  const palette = window.LearningDesignerModules.config.LEARNING_TYPES;
+  const timeline = normalizedScope === "full" ? exportTimeline(sessionIds).flatMap(part => part.steps.length ? part.steps : [null]) : [];
+  const colors = [...new Set(palette.map(item => exportActivityColor(item.id)))];
+  const styleForColor = color => 3 + colors.indexOf(color);
   const columnsXml = columns
     .map((column, index) => {
       const columnIndex = index + 1;
@@ -1315,7 +1364,12 @@ function buildExcelExportDocument(scope = "full", sessionIds = null) {
       const cells = row
         .map((cell, cellIndex) => {
           const reference = `${excelColumnName(cellIndex + 1)}${rowIndex + 1}`;
-          return `<c r="${reference}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(cell)}</t></is></c>`;
+          const step = timeline[rowIndex - 1];
+          const style = rowIndex === 0 ? 1 : (normalizedScope === "full" && cellIndex === 6 && step ? styleForColor(step.color) : 2);
+          if (normalizedScope === "full" && [0, 5, 7, 21, 26].includes(cellIndex) && cell !== "" && Number.isFinite(Number(cell))) {
+            return `<c r="${reference}" s="${style}" t="n"><v>${Number(cell)}</v></c>`;
+          }
+          return `<c r="${reference}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(cell)}</t></is></c>`;
         })
         .join("");
       return `<row r="${rowIndex + 1}">${cells}</row>`;
@@ -1324,16 +1378,71 @@ function buildExcelExportDocument(scope = "full", sessionIds = null) {
 
   const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <sheetViews><sheetView workbookViewId="0"/></sheetViews>
+  <sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
   <sheetFormatPr defaultRowHeight="15"/>
   <cols>${columnsXml}</cols>
   <sheetData>${sheetRows}</sheetData>
+  <autoFilter ref="A1:${excelColumnName(columns.length)}${Math.max(1, rows.length)}"/>
 </worksheet>`;
 
+  const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="2"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><name val="Arial"/></font></fonts>
+  <fills count="${3 + colors.length}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE5E7EB"/><bgColor indexed="64"/></patternFill></fill>${colors.map(color => `<fill><patternFill patternType="solid"><fgColor rgb="FF${color.slice(1).toUpperCase()}"/><bgColor indexed="64"/></patternFill></fill>`).join("")}</fills>
+  <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="${3 + colors.length}">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf>
+    ${colors.map((_, i) => `<xf numFmtId="0" fontId="0" fillId="${3 + i}" borderId="0" xfId="0" applyFill="1" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf>`).join("")}
+  </cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>`;
+
+  // Keep the original data sheet first for existing importers.
+  const extraSheets = [];
+  if (normalizedScope === "full") {
+    const parts = exportTimeline(sessionIds);
+    const makeSheet = (name, widths, data, colorColumn = -1) => {
+      const rowXml = data.map((row, i) => `<row r="${i+1}">${row.map((value, j) => {
+        const color = j === colorColumn && value && typeof value === "object" ? value.color : null;
+        const cell = color ? value.label : value;
+        const style = i === 0 ? 1 : color ? styleForColor(color) : 2;
+        const ref = excelColumnName(j+1) + (i+1);
+        return typeof cell === "number" && Number.isFinite(cell)
+          ? `<c r="${ref}" s="${style}"><v>${cell}</v></c>`
+          : `<c r="${ref}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(cell)}</t></is></c>`;
+      }).join("")}</row>`).join("");
+      const cols = widths.map((width, i) => `<col min="${i+1}" max="${i+1}" width="${width}" customWidth="1"/>`).join("");
+      extraSheets.push({ name, content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${cols}</cols><sheetData>${rowXml}</sheetData><autoFilter ref="A1:${excelColumnName(widths.length)}${data.length}"/></worksheet>` });
+    };
+    makeSheet("Chronologie", [12, 30, 12, 32, 16, 16, 16, 45, 50], [
+      ["Séance", "Titre", "Activité", "Type", "Début (min)", "Fin (min)", "Durée (min)", "Description", "Consignes"],
+      ...parts.flatMap(({session, sessionIndex, steps}) => steps.map(step => [
+        sessionIndex+1, session.title, `${sessionIndex+1}.${step.activityIndex+1}`,
+        {label: labelForType(step.activity.type), color: step.color}, step.start, step.end, step.duration,
+        step.activity.description || "", step.activity.instructions || ""
+      ]))
+    ], 3);
+    makeSheet("Séances", [12, 32, 16, 50, 50, 50], [
+      ["Séance", "Titre", "Durée (min)", "Objectifs", "Choix pédagogiques", "Notes"],
+      ...parts.map(({session, sessionIndex, duration}) => [sessionIndex+1, session.title, duration, session.objectives, session.intentions, session.notes])
+    ]);
+    const total = timeline.reduce((sum, step) => sum + (step?.duration || 0), 0);
+    makeSheet("Analyse", [34, 20, 20], [
+      ["Type d’apprentissage", "Durée (min)", "Part (%)"],
+      ...palette.map(item => {
+        const duration = timeline.reduce((sum, step) => sum + (step?.color === item.color ? step.duration : 0), 0);
+        return [{label: item.label, color: item.color}, duration, total ? Math.round(duration / total * 10000) / 100 : 0];
+      }),
+      ["Total", total, total ? 100 : 0]
+    ], 0);
+  }
   const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>
     <sheet name="${normalizedScope === "students" ? "Consignes élèves" : "Scénario"}" sheetId="1" r:id="rId1"/>
+    ${extraSheets.map((sheet, i) => `<sheet name="${escapeXml(sheet.name)}" sheetId="${i+2}" r:id="rId${i+3}"/>`).join("")}
   </sheets>
 </workbook>`;
 
@@ -1344,8 +1453,10 @@ function buildExcelExportDocument(scope = "full", sessionIds = null) {
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
   <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  ${extraSheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i+2}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}
 </Types>`
     },
     {
@@ -1360,10 +1471,14 @@ function buildExcelExportDocument(scope = "full", sessionIds = null) {
       content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  ${extraSheets.map((_, i) => `<Relationship Id="rId${i+3}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i+2}.xml"/>`).join("")}
 </Relationships>`
     },
     { name: "xl/workbook.xml", content: workbookXml },
-    { name: "xl/worksheets/sheet1.xml", content: sheetXml }
+    { name: "xl/styles.xml", content: stylesXml },
+    { name: "xl/worksheets/sheet1.xml", content: sheetXml },
+    ...extraSheets.map((sheet, i) => ({name: `xl/worksheets/sheet${i+2}.xml`, content: sheet.content}))
   ]);
 }
 
