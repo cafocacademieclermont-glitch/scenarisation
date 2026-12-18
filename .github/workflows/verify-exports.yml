@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -55,7 +55,7 @@ jobs:
           retention-days: 14
   browser:
     needs: verify
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -88,7 +88,7 @@ jobs:
           retention-days: 14
   office:
     needs: verify
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -113,3 +113,26 @@ jobs:
             export-verification/libreoffice/*.pdf
           if-no-files-found: ignore
           retention-days: 14
+
+  report:
+    if: always()
+    needs: [verify, browser, office]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Résumer les vérifications
+        env:
+          VERIFY: ${{ needs.verify.result }}
+          BROWSER: ${{ needs.browser.result }}
+          OFFICE: ${{ needs.office.result }}
+        run: |
+          {
+            echo '## Rapport de vérification des exports'
+            echo '| Contrôle | Résultat |'
+            echo '| --- | --- |'
+            echo "| Syntaxe, tests et archives | $VERIFY |"
+            echo "| Rendu Chromium et PDF | $BROWSER |"
+            echo "| Import LibreOffice | $OFFICE |"
+            echo ''
+            echo 'Les documents de test, captures et conversions disponibles figurent dans les artefacts de cette exécution.'
+          } >> "$GITHUB_STEP_SUMMARY"
