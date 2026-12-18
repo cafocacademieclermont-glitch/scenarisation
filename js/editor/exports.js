@@ -474,7 +474,13 @@ function buildStudentHtmlExportDocument(sessionIds = null) {
     section { margin-bottom: 24px; }
     ol { padding-left: 24px; }
     li { margin-bottom: 18px; }
-    .instructions { white-space: normal; }
+    .instructions { white-space: normal; overflow-wrap: anywhere; }
+    @page { size: A4; margin: 15mm; }
+    @media print {
+      body { margin: 0; }
+      h1, h2, h3 { break-after: avoid; }
+      .instructions { orphans: 3; widows: 3; }
+    }
   </style>
 </head>
 <body>
@@ -601,8 +607,8 @@ function buildHtmlExportDocument(scope = "full", sessionIds = null) {
       body { margin: 0; }
       h2, h4, .timeline { break-after: avoid; }
       p { orphans: 3; widows: 3; overflow-wrap: anywhere; }
-      @page { size: A4; margin: 15mm; }
     }
+    @page { size: A4; margin: 15mm; }
   </style>
 </head>
 <body>

@@ -1,33 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const {fixture} = require('./export-fixture.cjs');
 
-function fixture() {
-  const ctx = vm.createContext({window: {}, TextEncoder});
-  for (const file of ['config.js', 'exports.js']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/editor', file), 'utf8'), ctx);
-  }
-  const state = {meta: {name: 'Énergie & scénario', learningDays: 0, learningHours: 1, learningMinutes: 0}, sessions: [
-    {id: 'first', title: 'Premier', objectives: 'Objectif', notes: 'Note séance', activities: [
-      {type: 'read', duration: 15, description: 'Lire', instructions: 'Consigne publique', notes: 'Note interne', tools: ['unknown-id']},
-      {type: 'produce', duration: 45, description: 'Produire', instructions: 'Deuxième consigne'}]},
-    {id: 'empty', title: 'Vide', activities: []},
-    {id: 'last', title: 'Dernier', activities: [{type: 'investigate', duration: 20, instructions: 'Autre consigne'}]}
-  ]};
-  const label = value => String(value ?? '');
-  const escapeHtml = value => label(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
-  const exporter = ctx.window.LearningDesignerModules.createExports({
-    getState: () => state, escapeHtml, totalSessionMinutes: s => s.activities.reduce((n,a) => n+a.duration,0),
-    splitMinutesToPedagogicalTime: n => ({days:0,hours:Math.floor(n/60),minutes:n%60}), getDayHours: () => 7,
-    labelForDeliveryMode:label,labelForSchoolSystem:label,labelForSchoolLevel:label,labelForType:label,
-    labelForGroupMode:label,labelForTeachingMode:label,labelForSyncMode:label,labelForLocationMode:label,
-    labelForEvaluationMode:label,aiasSummary:label,SELECTABLE_TOOLS_DATA:[],formatCompetencyLabel:label,
-    defaultSessionTitle:label,slidersToString:label,formatCompetencyShortCode:label
-  });
-  return {exporter,state};
-}
 const decode = bytes => new TextDecoder().decode(bytes);
 
 test('full exports preserve palette, notes, order and scope', () => {
@@ -69,4 +43,38 @@ test('empty sessions and empty selection remain exportable', () => {
     assert.doesNotThrow(() => exporter.buildExcelExportDocument('full',ids));
     assert.doesNotThrow(() => exporter.buildHtmlExportDocument('full',ids));
   }
+});
+
+test('PDF print uses HTML payload but a sanitized PDF title', async () => {
+  const fs = require('node:fs');
+  const vm = require('node:vm');
+  const path = require('node:path');
+  const source = fs.readFileSync(path.join(__dirname, '../js/interface.js'), 'utf8');
+  const start = source.indexOf('function getExportPayload(');
+  const end = source.indexOf('window.learningDesignerOpenExport', start);
+  assert.ok(start >= 0 && end > start);
+  const {exporter, state} = fixture();
+  let printed = false, html = '';
+  const popup = {
+    document: {open() {}, write(value) {html = value;}, close() {}, fonts: {ready: Promise.resolve()}},
+    focus() {}, print() {printed = true;}
+  };
+  const ctx = vm.createContext({
+    window: {open: () => popup}, state, exportScope: 'full', exportSessionIds: ['first'],
+    exportFilenameInput: {value: 'Mon scénario.pdf'},
+    normalizeExportScope: scope => scope,
+    buildHtmlExportDocument: exporter.buildHtmlExportDocument
+  });
+  vm.runInContext(source.slice(start, end), ctx);
+  const payload = ctx.getExportPayload('pdf');
+  assert.match(payload.filename, /\.html$/);
+  assert.match(payload.printFilename, /\.pdf$/);
+  assert.match(payload.type, /^text\/html/);
+  assert.equal(ctx.getExportFilename('pdf'), 'Mon scénario.pdf');
+  await ctx.exportDesign('pdf');
+  assert.equal(popup.document.title, 'Mon scénario');
+  assert.equal(popup.opener, null);
+  assert.ok(printed);
+  assert.match(html, /Consigne publique/);
+  assert.doesNotMatch(html, /Autre consigne/);
 });

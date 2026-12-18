@@ -2589,7 +2589,7 @@ function updateExportPreview(format = exportFormatSelect?.value || "json", scope
   const isCopyable = isCopyableExportFormat(format);
   const exportPreviewCopy = document.getElementById("export-result-modal-copy");
   clearExportPreviewUrl();
-  exportPreviewObjectUrl = URL.createObjectURL(new Blob([content], { type }));
+  if (format !== "pdf") exportPreviewObjectUrl = URL.createObjectURL(new Blob([content], { type }));
   if (exportPreviewCopy) {
     exportPreviewCopy.textContent = format === "pdf" ? (currentLang() === "en" ? "Choose Save as PDF in the print dialog." : "Choisissez Enregistrer au format PDF dans la fenêtre d’impression.") : isCopyable ? t("exportPreviewCopy") : t("exportDownloadOnly");
   }
@@ -4473,7 +4473,7 @@ function getExportPayload(format = "json", scope = exportScope, sessionIds = exp
     };
   }
   if (chosen === "pdf") {
-    return { content: buildHtmlExportDocument(normalizedScope, sessionIds), type: "text/html;charset=utf-8", filename: `${filenamePrefix}-scenarisation-fr.pdf` };
+    return { content: buildHtmlExportDocument(normalizedScope, sessionIds), type: "text/html;charset=utf-8", filename: `${filenamePrefix}-scenarisation-fr.html`, printFilename: `${filenamePrefix}-scenarisation-fr.pdf` };
   }
   if (chosen === "html") {
     return {
@@ -4513,10 +4513,11 @@ function getFilenameExtension(filename = "") {
 function getDefaultExportName(format = "json", scope = exportScope) {
   const normalizedScope = normalizeExportScope(scope);
   const payload = getExportPayload(format, normalizedScope);
-  const extension = getFilenameExtension(payload.filename);
+  const filename = payload.printFilename || payload.filename;
+  const extension = getFilenameExtension(filename);
   const title = String(state?.meta?.name || "").trim();
   if (title) return normalizedScope === "students" ? `${title} - consignes élèves` : title;
-  return String(payload.filename || "").slice(0, -extension.length) || "export";
+  return String(filename || "").slice(0, -extension.length) || "export";
 }
 
 function sanitizeExportFilename(rawName, defaultFilename) {
@@ -4527,7 +4528,7 @@ function sanitizeExportFilename(rawName, defaultFilename) {
     .replace(/\s+/g, " ")
     .replace(/^\.+|\.+$/g, "")
     .trim();
-  const baseName = (cleaned || fallbackBase).replace(/\.(json|md|markdown|html|doc|docx|xls|xlsx)$/i, "") || fallbackBase;
+  const baseName = (cleaned || fallbackBase).replace(/\.(json|md|markdown|html|doc|docx|xls|xlsx|pdf)$/i, "") || fallbackBase;
   if (baseName.toLowerCase().endsWith(extension.toLowerCase())) {
     return baseName;
   }
@@ -4535,7 +4536,8 @@ function sanitizeExportFilename(rawName, defaultFilename) {
 }
 
 function getExportFilename(format = "json", scope = exportScope) {
-  const defaultFilename = getExportPayload(format, scope).filename;
+  const payload = getExportPayload(format, scope);
+  const defaultFilename = payload.printFilename || payload.filename;
   return sanitizeExportFilename(exportFilenameInput?.value, defaultFilename);
 }
 
@@ -4552,7 +4554,7 @@ async function exportDesign(format = "json", scope = exportScope) {
     popup.document.open();
     popup.document.write(buildHtmlExportDocument(scope, exportSessionIds));
     popup.document.close();
-    popup.document.title = getExportFilename(format, scope).replace(/\\.pdf$/i, "");
+    popup.document.title = getExportFilename(format, scope).replace(/\.pdf$/i, "");
     if (popup.document.fonts?.ready) await popup.document.fonts.ready;
     popup.focus();
     popup.print();

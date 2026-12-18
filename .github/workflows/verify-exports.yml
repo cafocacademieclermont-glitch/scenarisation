@@ -4,18 +4,20 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'js/editor/**'
-      - 'js/interface.js'
+      - 'js/**'
       - 'designer.php'
       - 'css/**'
+      - 'assets/**'
+      - 'data/**'
       - 'tests/**'
       - '.github/workflows/verify-exports.yml'
   pull_request:
     paths:
-      - 'js/editor/**'
-      - 'js/interface.js'
+      - 'js/**'
       - 'designer.php'
       - 'css/**'
+      - 'assets/**'
+      - 'data/**'
       - 'tests/**'
       - '.github/workflows/verify-exports.yml'
 
@@ -25,6 +27,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -38,3 +41,75 @@ jobs:
         run: php -l designer.php
       - name: Exécuter les tests des modules et des exports
         run: node --test tests/editor-modules.test.cjs tests/rich-web-exports.test.cjs
+      - name: Générer les documents de test
+        run: node tests/generate-export-fixtures.cjs
+      - name: Vérifier les archives Word et Excel
+        run: python3 tests/verify-export-packages.py
+      - name: Conserver les documents de test
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exports-documents-source
+          path: export-verification/
+          if-no-files-found: ignore
+          retention-days: 14
+  browser:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: exports-documents-source
+          path: export-verification
+      - name: Installer Playwright et Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/export-browser" --no-package-lock --no-audit --no-fund playwright@1.58.2
+          "$RUNNER_TEMP/export-browser/node_modules/.bin/playwright" install --with-deps chromium
+          echo "NODE_PATH=$RUNNER_TEMP/export-browser/node_modules" >> "$GITHUB_ENV"
+          sudo apt-get install -y poppler-utils
+      - name: Vérifier le rendu HTML et créer les captures et PDF
+        run: node tests/verify-export-browser.cjs
+      - name: Vérifier le texte des PDF
+        run: python3 tests/verify-export-packages.py export-verification --pdf
+      - name: Conserver les rendus du navigateur
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exports-rendus-navigateur
+          path: |
+            export-verification/*.png
+            export-verification/*-browser.pdf
+          if-no-files-found: ignore
+          retention-days: 14
+  office:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: exports-documents-source
+          path: export-verification
+      - name: Installer LibreOffice et les outils PDF
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-writer libreoffice-calc poppler-utils fonts-liberation
+      - name: Ouvrir et convertir les fichiers Word et Excel
+        run: python3 tests/verify-export-office.py
+      - name: Conserver les conversions LibreOffice
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exports-rendus-libreoffice
+          path: |
+            export-verification/libreoffice/*.odt
+            export-verification/libreoffice/*.ods
+            export-verification/libreoffice/*.pdf
+          if-no-files-found: ignore
+          retention-days: 14
