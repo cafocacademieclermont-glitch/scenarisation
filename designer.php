@@ -559,6 +559,7 @@ app_start_session();
           <option value="json">JSON</option>
           <option value="excel">Excel</option>
           <option value="word">Word</option>
+          <option value="pdf">PDF (impression)</option>
         </select>
         <label for="export-filename-input">Nom du fichier</label>
         <input id="export-filename-input" class="panel-input" type="text" maxlength="160" autocomplete="off" />
